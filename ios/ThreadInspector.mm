@@ -6,6 +6,7 @@
 #import <ReactCommon/RCTTurboModuleWithJSIBindings.h>
 #import <jsi/jsi.h>
 
+#include "IncidentUpload.h"
 #include "Inspector.h"
 #include "RntiPlatform.h"
 #include "RntiFabric.h"
@@ -314,6 +315,108 @@ void attachStacks(NSString *incident) {
   }
 }
 
+NSString *uploadMarkersDir() {
+  return [incidentDir().stringByDeletingLastPathComponent stringByAppendingPathComponent:@"rnti-uploads"];
+}
+
+constexpr uint64_t kMaxUploadBytes = 5 * 1024 * 1024;
+std::mutex gUploadMu;
+NSString *gUploadUrl;
+NSDictionary<NSString *, NSString *> *gUploadHeaders;
+
+// nil when the option is absent; an error string when it is malformed.
+NSString *setUploadConfig(id upload) {
+  NSString *url = nil;
+  NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+  NSString *error = nil;
+  if (upload && upload != NSNull.null && ![upload isKindOfClass:NSDictionary.class]) error = @"upload must be an object";
+  if ([upload isKindOfClass:NSDictionary.class]) {
+    id u = upload[@"url"];
+    NSURL *parsed = [u isKindOfClass:NSString.class] ? [NSURL URLWithString:[u stringByReplacingOccurrencesOfString:@"{name}" withString:@"x"]] : nil;
+    if ([parsed.scheme isEqualToString:@"https"] || [parsed.scheme isEqualToString:@"http"]) url = u;
+    else error = @"upload.url must be an http or https URL";
+    id h = upload[@"headers"];
+    if ([h isKindOfClass:NSDictionary.class]) {
+      [h enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL *) {
+        if ([k isKindOfClass:NSString.class] && [v isKindOfClass:NSString.class]) headers[k] = v;
+      }];
+    }
+  }
+  std::lock_guard<std::mutex> lk(gUploadMu);
+  gUploadUrl = url;
+  gUploadHeaders = headers;
+  return error;
+}
+
+enum class PutResult { Sent, Rejected, Retry };
+
+PutResult putFile(NSString *file, NSString *archiveName, NSString *incidentName) {
+  NSString *urlString;
+  NSDictionary *headers;
+  {
+    std::lock_guard<std::mutex> lk(gUploadMu);
+    urlString = gUploadUrl;
+    headers = gUploadHeaders;
+  }
+  if (!urlString) return PutResult::Retry;
+  NSURL *url = [NSURL URLWithString:[urlString stringByReplacingOccurrencesOfString:@"{name}" withString:archiveName]];
+  if (!url) return PutResult::Retry;
+  NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+  req.HTTPMethod = @"PUT";
+  req.timeoutInterval = 60;
+  [req setValue:@"application/gzip" forHTTPHeaderField:@"Content-Type"];
+  [req setValue:incidentName forHTTPHeaderField:@"X-Rnti-Incident"];
+  [headers enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *) {
+    [req setValue:v forHTTPHeaderField:k];
+  }];
+  __block PutResult result = PutResult::Retry;
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  NSURLSessionUploadTask *task = [NSURLSession.sharedSession
+      uploadTaskWithRequest:req
+                   fromFile:[NSURL fileURLWithPath:file]
+          completionHandler:^(NSData *, NSURLResponse *response, NSError *error) {
+            const NSInteger code = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            // A 4xx other than timeout or rate limit will not pass on a retry.
+            const bool permanent = code >= 400 && code < 500 && code != 408 && code != 429;
+            result = !error && code >= 200 && code < 300 ? PutResult::Sent
+                : !error && permanent                     ? PutResult::Rejected
+                                                          : PutResult::Retry;
+            if (result != PutResult::Sent) NSLog(@"[rnti] upload of %@ failed: %@", incidentName, error ?: @(code));
+            dispatch_semaphore_signal(done);
+          }];
+  [task resume];
+  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  return result;
+}
+
+// Serial, so two triggers never send the same incident; a failure leaves the rest for the next start().
+void uploadPending() {
+  static dispatch_queue_t queue = dispatch_queue_create("rnti.upload", DISPATCH_QUEUE_SERIAL);
+  dispatch_async(queue, ^{
+    {
+      std::lock_guard<std::mutex> lk(gUploadMu);
+      if (!gUploadUrl) return;
+    }
+    const std::string markers = uploadMarkersDir().UTF8String;
+    for (const std::string &path : pendingUploads(incidentDir().UTF8String, markers)) {
+      NSString *incidentName = [NSString stringWithUTF8String:path.c_str()].lastPathComponent;
+      NSString *archiveName = [incidentName stringByAppendingString:@".tar.gz"];
+      NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:archiveName];
+      std::string error;
+      const ArchiveResult archived = writeIncidentArchive(path, file.UTF8String, kMaxUploadBytes, &error);
+      if (archived != ArchiveResult::Ok) {
+        NSLog(@"[rnti] not uploading %@: %s", incidentName, error.c_str());
+        if (archived == ArchiveResult::TooLarge) markUploaded(markers, path);
+        continue;
+      }
+      const PutResult put = putFile(file, archiveName, incidentName);
+      [NSFileManager.defaultManager removeItemAtPath:file error:nil];
+      if (put == PutResult::Retry) return;
+      markUploaded(markers, path);
+    }
+  });
+}
+
 void onSaved(uint64_t incidentId, const std::string &path) {
   NSString *incident = [NSString stringWithUTF8String:path.c_str()];
   NSDictionary *event = @{@"id" : @(incidentId), @"path" : incident};
@@ -321,6 +424,8 @@ void onSaved(uint64_t incidentId, const std::string &path) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [gModule emitOnIncidentSaved:event];
     });
+    releaseUpload(incident.UTF8String);
+    uploadPending();
   };
   // The stall's samples are still in the sampler; dump them before listeners read the incident.
   const bool queued = gJsStacks && postToJs([incident, emit] {
@@ -402,6 +507,11 @@ void busyWait(double ms) {
   // rnti record reaches only simulators, so a device would listen with no use.
   const bool wantRemoteSampling = askedRemoteSampling && TARGET_OS_SIMULATOR;
   const bool wantJsStacks = [c[@"jsStacks"] isKindOfClass:NSNumber.class] && [c[@"jsStacks"] boolValue];
+  NSString *uploadError = setUploadConfig(c[@"upload"]);
+  NSDictionary *uploadStatus = uploadError ? status(@"unavailable", uploadError)
+      : ![c[@"upload"] isKindOfClass:NSDictionary.class] ? status(@"disabled", @"opt in with upload: { url }")
+      : [c[@"upload"][@"url"] hasPrefix:@"http:"] ? status(@"partial", @"plain http is blocked by App Transport Security unless the app allows it")
+      : status(@"available", @"PUT after each saved incident; unsent ones retried; reapplied on every start()");
 
   NSString *dir = incidentDir();
   [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -436,6 +546,7 @@ void busyWait(double ms) {
   installRunLoopObserver();
   setRemoteSampling(wantRemoteSampling);
   setJsStacks(wantJsStacks);
+  uploadPending();
 
   NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
   [nc removeObserver:self];
@@ -473,6 +584,7 @@ void busyWait(double ms) {
     @"remoteSampling" : wantRemoteSampling    ? status(@"available", @"any process on the simulator can post the notification")
                         : askedRemoteSampling ? status(@"unavailable", @"simulator only")
                                               : status(@"disabled", @"opt in with remoteSampling: true"),
+    @"upload" : uploadStatus,
     @"config" : created ? status(@"available") : status(@"partial", @"recorder already running; first config kept"),
     @"incidentDirectory" : dir,
   };

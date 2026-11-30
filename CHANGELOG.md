@@ -5,6 +5,13 @@ release retitles it `## <version> — <date>`.
 
 ## Unreleased
 
+### Added
+
+- **Upload saved incidents to a destination the app chooses** (#59)
+  - `start({ upload: { url, headers } })` PUTs each saved incident as one `.tar.gz`, from a native background thread.
+  - Unsent incidents are retried on the next `start()`; archives over 5 MB and incidents refused with a 4xx are skipped.
+  - `start()` reports `upload` as `available`, `disabled` or `unavailable` with the reason.
+
 ### Changed
 
 - **README says when to use it, next to crash services and profilers** (#56)

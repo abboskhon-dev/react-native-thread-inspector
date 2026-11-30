@@ -1,5 +1,7 @@
 #include "IncidentWriter.h"
 
+#include "IncidentUpload.h"
+
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -99,9 +101,12 @@ void IncidentWriter::write(const Incident &incident) {
     ok = !ec && writeFile(tmp / "trace.json", chromeTraceJson(incident, trace, recorder_, meta_)) &&
          writeFile(tmp / "incident.json", incidentReportJson(incident, trace, analysis, recorder_, meta_));
     if (ok) {
+      // The platform releases it once the saved callback has finished the folder.
+      holdUpload(final.string());
       fs::remove_all(final, ec);
       fs::rename(tmp, final, ec);
       ok = !ec;
+      if (!ok) releaseUpload(final.string());
     }
   } catch (...) {
     ok = false;

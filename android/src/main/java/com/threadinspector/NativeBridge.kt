@@ -64,4 +64,9 @@ internal object NativeBridge {
   @JvmStatic external fun nativeFrame(label: Int, startNs: Long, durNs: Long)
 
   @JvmStatic external fun nativeMarkScreen(label: Int)
+
+  @JvmStatic external fun nativeWriteArchive(dir: String, out: String, maxBytes: Long): Int
+  @JvmStatic external fun nativePendingUploads(incidents: String, markers: String): Array<String>
+  @JvmStatic external fun nativeMarkUploaded(markers: String, dir: String)
+  @JvmStatic external fun nativeReleaseUpload(dir: String)
 }

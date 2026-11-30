@@ -22,6 +22,8 @@ import * as TI from 'react-native-thread-inspector';
 import { BenchScreen, parseBenchUrl, type BenchConfig } from './bench';
 
 let capabilities: TI.Capabilities = {};
+const uploadUrl: string | undefined =
+  Platform.OS === 'ios' ? Settings.get('rntiUploadUrl') : undefined;
 const startDemo = () => {
   capabilities = TI.start({
     historyMs: 5_000,
@@ -33,6 +35,8 @@ const startDemo = () => {
     fabric: true,
     remoteSampling: true,
     jsStacks: true,
+    // iOS launch argument: -rntiUploadUrl <url>
+    upload: uploadUrl ? { url: uploadUrl } : undefined,
   });
 };
 

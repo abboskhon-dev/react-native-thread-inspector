@@ -23,6 +23,8 @@ Pod::Spec.new do |s|
     "DEFINES_MODULE" => "YES",
   }
 
+  s.libraries = "z"
+
   s.resource_bundles = { "ThreadInspector_privacy" => ["ios/PrivacyInfo.xcprivacy"] }
 
   install_modules_dependencies(s)

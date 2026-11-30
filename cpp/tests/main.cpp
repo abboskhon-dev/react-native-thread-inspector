@@ -2,6 +2,7 @@
 #include "EventRing.h"
 #include "Export.h"
 #include "IncidentController.h"
+#include "IncidentUpload.h"
 #include "IncidentWriter.h"
 #include "JsonWriter.h"
 #include "RntiPlatform.h"
@@ -771,6 +772,62 @@ static void testUnrecoveredHangHitsMaxDuration() {
   CHECK(!analysis.empty() && !analysis[0].recovered);
 }
 
+static std::string slurp(const std::filesystem::path &p) {
+  std::ifstream in(p, std::ios::binary);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+
+static void testIncidentArchive() {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / ("rnti-upload-" + std::to_string(nowNs()));
+  const fs::path incidents = root / "rnti-incidents";
+  const fs::path markers = root / "rnti-uploads";
+  const fs::path inc = incidents / "incident-test-1";
+  fs::create_directories(inc / "js-stacks" / "window-1");
+  std::ofstream(inc / "incident.json") << "{\"schema\":\"rnti.incident/1\"}";
+  std::ofstream(inc / "trace.json") << std::string(5000, 'x');
+  std::ofstream(inc / "js-stacks" / "window-1" / "session.json") << "{}";
+  std::ofstream(inc / ".scratch") << "skip";
+
+  const fs::path a = root / "a.tar.gz";
+  const fs::path b = root / "b.tar.gz";
+  std::string error;
+  CHECK(writeIncidentArchive(inc.string(), a.string(), 1 << 20, &error) == ArchiveResult::Ok);
+  CHECK(writeIncidentArchive(inc.string() + "/", b.string(), 1 << 20) == ArchiveResult::Ok);
+  CHECK(slurp(a) == slurp(b));
+
+  const fs::path out = root / "out";
+  fs::create_directories(out);
+  const std::string cmd = "tar -xzf '" + a.string() + "' -C '" + out.string() + "'";
+  CHECK(std::system(cmd.c_str()) == 0);
+  CHECK(slurp(out / "incident-test-1" / "incident.json") == slurp(inc / "incident.json"));
+  CHECK(slurp(out / "incident-test-1" / "trace.json") == slurp(inc / "trace.json"));
+  CHECK(slurp(out / "incident-test-1" / "js-stacks" / "window-1" / "session.json") == "{}");
+  CHECK(!fs::exists(out / "incident-test-1" / ".scratch"));
+
+  const fs::path small = root / "small.tar.gz";
+  CHECK(writeIncidentArchive(inc.string(), small.string(), 64, &error) == ArchiveResult::TooLarge);
+  CHECK(!fs::exists(small));
+  CHECK(writeIncidentArchive((incidents / "missing").string(), small.string(), 1 << 20) == ArchiveResult::Failed);
+
+  fs::create_directories(incidents / "incident-test-2");
+  fs::create_directories(incidents / ".incident-test-3.tmp");
+  holdUpload((incidents / "incident-test-2").string());
+  CHECK(pendingUploads(incidents.string(), markers.string()).size() == 1);
+  releaseUpload((incidents / "incident-test-2").string());
+  auto pending = pendingUploads(incidents.string(), markers.string());
+  CHECK(pending.size() == 2);
+  markUploaded(markers.string(), inc.string());
+  pending = pendingUploads(incidents.string(), markers.string());
+  CHECK(pending.size() == 1 && fs::path(pending[0]).filename() == "incident-test-2");
+  fs::remove_all(inc);
+  pendingUploads(incidents.string(), markers.string());
+  CHECK(!fs::exists(markers / "incident-test-1"));
+  fs::remove_all(root);
+}
+
 static void testExportAndWriter() {
   Rig rig(fastConfig());
   const uint32_t heavy = rig.rec.intern("Storage.readSync");
@@ -808,6 +865,10 @@ static void testExportAndWriter() {
     path = savedPath;
   }
   CHECK(!path.empty());
+  const auto markers = (dir / "markers").string();
+  CHECK(pendingUploads(dir.string(), markers).empty());
+  releaseUpload(path);
+  CHECK(pendingUploads(dir.string(), markers).size() == 1);
   auto read = [](const std::filesystem::path &p) {
     std::ifstream in(p);
     std::stringstream ss;
@@ -893,6 +954,7 @@ int main() {
       {"prehistory pinned during flood", testPrehistoryPinnedDuringFlood},
       {"unrecovered hang hits max duration", testUnrecoveredHangHitsMaxDuration},
       {"export and writer", testExportAndWriter},
+      {"incident archive and pending uploads", testIncidentArchive},
   };
   for (const auto &c : cases) {
     const int before = gFailures;
