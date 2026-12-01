@@ -157,6 +157,10 @@ TI.start({
 - Off unless `upload` is set. The library ships no backend: the URL is your own endpoint or
   storage that accepts a `PUT`. Android needs the `INTERNET` permission.
 - Uploaded incidents stay on the device and still count against `maxIncidents`.
+- To read them, copy the archives to a local folder with your storage's own tool (`aws s3 sync`,
+  `gsutil rsync`), then run `rnti pull --from <folder>`. It unpacks each into `rnti-data/` in the
+  layout a device pull writes and skips incidents already there. It refuses archives with entries
+  outside one incident folder, and never overwrites a local copy that differs.
 
 ### Native spans
 
@@ -210,6 +214,7 @@ loop busy intervals instead.
 npx rnti record start android <app-id>   # or: ios <bundle-id> (booted simulator)
 npx rnti record stop android <app-id>
 npx rnti pull android <app-id>           # or: ios <bundle-id> [--device <udid>]
+npx rnti pull --from <dir>               # uploaded .tar.gz archives
 npx rnti top <session-dir>
 npx rnti diff <session-a> <session-b>
 npx rnti merge <incident-dir> [<session-dir>]

@@ -11,6 +11,10 @@ release retitles it `## <version> — <date>`.
   - `start({ upload: { url, headers } })` PUTs each saved incident as one `.tar.gz`, from a native background thread.
   - Unsent incidents are retried on the next `start()`; archives over 5 MB and incidents refused with a 4xx are skipped.
   - `start()` reports `upload` as `available`, `disabled` or `unavailable` with the reason.
+- **`rnti pull --from <dir>` reads uploaded incidents** (#60)
+  - Unpacks a local folder of uploaded `.tar.gz` archives into `rnti-data/`, the layout a device pull writes.
+  - Skips incidents already there and never overwrites a local copy that differs.
+  - Refuses archives with entries outside one incident folder, or that inflate past 256 MB.
 
 ### Changed
 

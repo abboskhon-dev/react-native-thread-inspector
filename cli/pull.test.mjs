@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
-import { pull } from './pull.mjs';
+import { gzipSync } from 'node:zlib';
+import { pull, readIncidentArchive } from './pull.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'rnti-pull-'));
 
@@ -165,4 +175,130 @@ test('rejects app ids that could reach the device shell', () => {
     () => pull({ platform: 'web', app: 'a', out: tmp() }),
     /unknown platform/
   );
+});
+
+function tarGz(entries) {
+  const blocks = [];
+  for (const [name, body] of entries) {
+    const h = Buffer.alloc(512);
+    // Split like IncidentUpload.cpp: prefix (155) and name (100) at a '/'.
+    const cut = name.length > 100 ? name.indexOf('/', name.length - 101) : -1;
+    if (cut >= 0) h.write(name.slice(0, cut), 345);
+    h.write(name.slice(cut + 1), 0);
+    const data = Buffer.from(body ?? '');
+    h.write(
+      (body === undefined ? 0o755 : 0o644).toString(8).padStart(7, '0'),
+      100
+    );
+    h.write(data.length.toString(8).padStart(11, '0'), 124);
+    h.write(body === undefined ? '5' : '0', 156);
+    h.write('ustar\0', 257);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+test('--from unpacks archives into the device pull layout and skips known ones', () => {
+  const from = tmp();
+  const out = tmp();
+  mkdirSync(join(from, 'bucket'));
+  writeFileSync(
+    join(from, 'bucket', 'incident-s-1.tar.gz'),
+    tarGz([
+      ['incident-s-1/'],
+      ['incident-s-1/incident.json', '{"a":1}'],
+      ['incident-s-1/js-stacks/'],
+      ['incident-s-1/js-stacks/0.cpuprofile', 'x'.repeat(700)],
+      [`incident-s-1/js-stacks/${'d'.repeat(120)}/1.cpuprofile`, 'y'],
+    ])
+  );
+  writeFileSync(join(from, 'notes.txt'), 'ignored');
+  const r = pull({ from, out });
+  assert.equal(r.added, 1);
+  assert.deepEqual(r.incidents, [join(out, 'rnti-incidents', 'incident-s-1')]);
+  assert.equal(
+    readFileSync(join(r.incidents[0], 'js-stacks', '0.cpuprofile'), 'utf8'),
+    'x'.repeat(700)
+  );
+  assert.equal(
+    readFileSync(
+      join(r.incidents[0], 'js-stacks', 'd'.repeat(120), '1.cpuprofile'),
+      'utf8'
+    ),
+    'y'
+  );
+  const again = pull({ from, out });
+  assert.deepEqual([again.added, again.skipped], [0, 1]);
+});
+
+test('--from refuses archives that write outside one incident folder', () => {
+  const from = tmp();
+  const out = tmp();
+  writeFileSync(
+    join(from, 'a.tar.gz'),
+    tarGz([['incident-a/../../evil', 'x']])
+  );
+  writeFileSync(join(from, 'b.tar.gz'), tarGz([['evil/x', 'x']]));
+  writeFileSync(
+    join(from, 'c.tar.gz'),
+    tarGz([
+      ['incident-c/x', 'x'],
+      ['incident-d/y', 'y'],
+    ])
+  );
+  writeFileSync(join(from, 'd.tar.gz'), 'not gzip');
+  writeFileSync(
+    join(from, 'e.tar.gz'),
+    tarGz([['incident-e/..\\..\\evil', 'x']])
+  );
+  const r = pull({ from, out });
+  assert.equal(r.added, 0);
+  assert.deepEqual(
+    r.failed.map((f) => basename(f.archive)),
+    ['a.tar.gz', 'b.tar.gz', 'c.tar.gz', 'd.tar.gz', 'e.tar.gz']
+  );
+  assert.deepEqual(readdirSync(join(out, 'rnti-incidents')), []);
+  assert.throws(
+    () => pull({ from: join(from, 'none'), out }),
+    /not a directory/
+  );
+});
+
+test('an archive that inflates past the cap fails on its own', () => {
+  assert.throws(
+    () => readIncidentArchive(gzipSync(Buffer.alloc(1 << 20)), 1 << 16),
+    /larger than/
+  );
+});
+
+test('--from refuses to skip over a different copy already in rnti-data', () => {
+  const from = tmp();
+  const out = tmp();
+  writeFileSync(
+    join(from, 'a.tar.gz'),
+    tarGz([
+      ['incident-a/incident.json', '{}'],
+      ['incident-a/trace.json', '[]'],
+    ])
+  );
+  mkdirSync(join(out, 'rnti-incidents', 'incident-a'), { recursive: true });
+  writeFileSync(
+    join(out, 'rnti-incidents', 'incident-a', 'incident.json'),
+    '{}'
+  );
+  const r = pull({ from, out });
+  assert.match(r.failed[0].error, /differs from .*incident-a/);
+  rmSync(join(out, 'rnti-incidents', 'incident-a'), { recursive: true });
+  assert.equal(pull({ from, out }).added, 1);
+});
+
+test('--from follows symlinked folders without looping', () => {
+  const from = tmp();
+  const real = tmp();
+  writeFileSync(join(real, 'a.tar.gz'), tarGz([['incident-a/x', 'x']]));
+  symlinkSync(real, join(from, 'synced'));
+  symlinkSync(from, join(real, 'loop'));
+  const r = pull({ from, out: tmp() });
+  assert.deepEqual([r.added, r.failed.length], [1, 0]);
 });

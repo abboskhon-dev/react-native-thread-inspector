@@ -14,6 +14,7 @@ import {
 const USAGE = `usage:
   rnti record <start|stop> <android|ios> <app-id> [--device <id>]
   rnti pull <android|ios> <app-id> [--device <id>] [--out <dir>]
+  rnti pull --from <dir> [--out <dir>]
   rnti top <session-dir> [--top <n>] [--json] [--sourcemap <file>]
   rnti diff <session-a> <session-b> [--top <n>] [--json] [--sourcemap <file>]
   rnti merge <incident-dir> [<session-dir>] [--sourcemap <file>]
@@ -25,7 +26,9 @@ android/app/build/generated/sourcemaps/react/release/index.android.bundle.map).
 record starts or stops Hermes sampling in a running app that called
 start({ remoteSampling: true }); Android over adb, iOS on a booted simulator.
 pull copies saved incidents and sampling sessions from an Android device (adb),
-an iOS simulator, or an iPhone (devicectl) into --out (default: rnti-data).`;
+an iOS simulator, or an iPhone (devicectl) into --out (default: rnti-data).
+pull --from unpacks uploaded incident archives (.tar.gz) from a local folder
+into the same layout, skipping incidents already there.`;
 
 function usage() {
   console.error(USAGE);
@@ -54,13 +57,19 @@ function merge([incidentDir, sessionDir], options) {
   console.log(`wrote ${incidentDir}/trace.sampled.json and samples.json`);
 }
 
-function runPull([platform, app], { device, out }) {
-  if (!platform || !app) usage();
-  const r = pull({ platform, app, device, out });
+function runPull([platform, app], { device, from, out }) {
+  if (from === undefined ? !platform || !app : platform || device) usage();
+  const r = pull({ platform, app, device, from, out });
+  if (from !== undefined)
+    console.log(`${r.added} unpacked, ${r.skipped} already there`);
+  for (const f of r.failed ?? [])
+    console.error(`skipped ${f.archive}: ${f.error}`);
+  if (r.failed?.length) process.exitCode = 1;
   console.log(
     `${r.incidents.length} incidents and ${r.sessions.length} sessions in ${r.out}`
   );
-  if (r.sessions.length) console.log(`latest session: ${r.sessions.at(-1)}`);
+  if (r.sessions.length && from === undefined)
+    console.log(`latest session: ${r.sessions.at(-1)}`);
 }
 
 async function runRecord([cmd, platform, app], { device }) {
@@ -91,6 +100,7 @@ try {
     options: {
       'allow-unverified': { type: 'boolean', default: false },
       'device': { type: 'string' },
+      'from': { type: 'string' },
       'out': { type: 'string' },
       'sourcemap': { type: 'string' },
       'top': { type: 'string' },
