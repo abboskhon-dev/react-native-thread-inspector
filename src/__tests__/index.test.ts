@@ -125,6 +125,29 @@ describe('long task observer', () => {
   });
 });
 
+describe('upload', () => {
+  it('passes the destination to native start', () => {
+    const upload = {
+      url: 'https://example.test/{name}',
+      headers: { Authorization: 'Bearer t' },
+    };
+    mockNative.start.mockReturnValue(
+      JSON.stringify({ upload: { status: 'available' } })
+    );
+    expect(rnti.start({ upload }).upload).toEqual({ status: 'available' });
+    expect(JSON.parse(mockNative.start.mock.calls[0][0]).upload).toEqual(
+      upload
+    );
+  });
+
+  it('sends no destination when not set', () => {
+    rnti.start();
+    expect(JSON.parse(mockNative.start.mock.calls[0][0])).not.toHaveProperty(
+      'upload'
+    );
+  });
+});
+
 describe('labels', () => {
   it('interns each label once', () => {
     rnti.mark('a');

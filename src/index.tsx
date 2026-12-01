@@ -26,6 +26,13 @@ export type StartOptions = {
   remoteSampling?: boolean;
   // Keeps Hermes sampling on in the foreground and saves the samples around each incident with it; costs CPU.
   jsStacks?: boolean;
+  // PUTs each saved incident as one .tar.gz to the app's URL; `{name}` in the URL becomes the archive name.
+  upload?: UploadDestination;
+};
+
+export type UploadDestination = {
+  url: string;
+  headers?: Record<string, string>;
 };
 
 export type CapabilityStatus =

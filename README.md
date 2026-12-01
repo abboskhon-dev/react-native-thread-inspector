@@ -129,6 +129,35 @@ under `unknowns`.
   gaps the same way.
 - Sampling stops in the background, 5 s after the app leaves the screen on Android.
 
+### Uploading incidents
+
+`rnti pull` needs the device on a cable. To get incidents from testers' phones, give `start()` a
+destination:
+
+```ts
+TI.start({
+  upload: {
+    url: 'https://uploads.example.com/rnti/{name}',
+    headers: { Authorization: `Bearer ${token}` },
+  },
+});
+```
+
+- Each saved incident is sent as one `PUT` of `incident-<session>-<id>.tar.gz` (`incident.json`,
+  `trace.json` and `js-stacks/`, under the incident's folder name). `{name}` in the URL becomes
+  that file name; the `X-Rnti-Incident` header carries the folder name.
+- Sent from a native background thread after the incident is saved, never during the stall.
+- An incident that fails to send is retried on the next `start()`; one that is sent is not sent
+  again. Archives over 5 MB and incidents the server refuses with a 4xx (other than 408 and 429)
+  are skipped and logged.
+- Use `https`. Plain `http` is reported as `partial`: iOS and Android block it unless the app
+  allows cleartext traffic.
+- `upload` is reapplied on every `start()`, so a new token in `headers` takes effect; a `start()`
+  without it turns uploads off.
+- Off unless `upload` is set. The library ships no backend: the URL is your own endpoint or
+  storage that accepts a `PUT`. Android needs the `INTERNET` permission.
+- Uploaded incidents stay on the device and still count against `maxIncidents`.
+
 ### Native spans
 
 Native work without a span shows up only as unattributed time. Wrap it in a span from app code; the calls do nothing until `start()` has run.
@@ -251,6 +280,9 @@ inside the app project: it uses the `metro-symbolicate` that React Native instal
 - `TI.deleteIncident(path)` and `TI.clearData()` remove saved data.
 - iOS privacy manifest declares system boot time (35F9.1) and file timestamp (C617.1) API use; no
   data collection or tracking.
+- Nothing leaves the device unless `upload` is set. When it is, the app sends incidents to its
+  own destination, so the app's privacy manifest and policy cover it. An incident holds span and
+  mark labels, screen names, thread names and device model, never route params.
 
 ## Limits
 

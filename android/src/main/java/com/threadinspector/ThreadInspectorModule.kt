@@ -72,6 +72,8 @@ class ThreadInspectorModule(reactContext: ReactApplicationContext) :
           putString("path", path)
         }
         emitOnIncidentSaved(event)
+        NativeBridge.nativeReleaseUpload(path)
+        IncidentUploader.uploadPending()
       }
       // The stall's samples are still in the sampler; dump them before listeners read the incident.
       val attach = Runnable {
@@ -94,6 +96,10 @@ class ThreadInspectorModule(reactContext: ReactApplicationContext) :
     context.addLifecycleEventListener(this)
     setRemoteSampling(c.optBoolean("remoteSampling", false))
     setJsStacks(c.optBoolean("jsStacks", false))
+    val uploadError = IncidentUploader.configure(
+      c.opt("upload"), dir, File(dir.parentFile, "rnti-uploads"), reactApplicationContext.cacheDir,
+    )
+    IncidentUploader.uploadPending()
     started = true
     mainHandler.post { frames?.attach(reactApplicationContext.currentActivity) }
 
@@ -131,6 +137,16 @@ class ThreadInspectorModule(reactContext: ReactApplicationContext) :
         "remoteSampling",
         if (c.optBoolean("remoteSampling", false)) status("available", "adb shell only")
         else status("disabled", "opt in with remoteSampling: true"),
+      )
+      put(
+        "upload",
+        when {
+          uploadError != null -> status("unavailable", uploadError)
+          c.opt("upload") !is JSONObject -> status("disabled", "opt in with upload: { url }")
+          c.getJSONObject("upload").optString("url").startsWith("http:") ->
+            status("partial", "plain http is blocked by Android's cleartext policy unless the app allows it")
+          else -> status("available", "PUT after each saved incident; unsent ones retried; reapplied on every start()")
+        },
       )
       put("config", status(if (fresh) "available" else "partial", if (fresh) null else "recorder already running; first config kept"))
       put("incidentDirectory", dir.absolutePath)

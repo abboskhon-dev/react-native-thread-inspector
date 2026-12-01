@@ -22,6 +22,7 @@ add_library(rnti_core STATIC
   core/EventRing.cpp
   core/Export.cpp
   core/IncidentController.cpp
+  core/IncidentUpload.cpp
   core/IncidentWriter.cpp
   core/Inspector.cpp
   core/Recorder.cpp
@@ -31,6 +32,8 @@ add_library(rnti_core STATIC
 )
 target_include_directories(rnti_core PUBLIC core)
 target_compile_options(rnti_core PRIVATE -Wall -Wextra -Wpedantic)
+find_package(ZLIB REQUIRED)
+target_link_libraries(rnti_core PUBLIC ZLIB::ZLIB)
 
 add_executable(rnti_micro bench/micro.cpp)
 target_link_libraries(rnti_micro PRIVATE rnti_core)

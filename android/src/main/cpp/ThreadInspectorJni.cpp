@@ -1,8 +1,10 @@
+#include <android/log.h>
 #include <jni.h>
 
 #include <ReactCommon/BindingsInstallerHolder.h>
 #include <fbjni/fbjni.h>
 
+#include "IncidentUpload.h"
 #include "Inspector.h"
 #include "RntiPlatform.h"
 #include "RntiFabric.h"
@@ -256,6 +258,38 @@ JNIEXPORT jobject JNICALL Java_com_threadinspector_ThreadInspectorModule_getBind
         gFabricHooked = installFabricObserver(rt);
       });
   return holder.release();
+}
+
+// 0 written, 1 too large, 2 failed.
+JNIEXPORT jint JNICALL Java_com_threadinspector_NativeBridge_nativeWriteArchive(JNIEnv *env, jclass, jstring dir,
+                                                                                 jstring out, jlong maxBytes) {
+  std::string error;
+  const ArchiveResult r =
+      writeIncidentArchive(toString(env, dir), toString(env, out), static_cast<uint64_t>(maxBytes), &error);
+  if (r != ArchiveResult::Ok) __android_log_print(ANDROID_LOG_WARN, "rnti", "not uploading: %s", error.c_str());
+  return r == ArchiveResult::Ok ? 0 : r == ArchiveResult::TooLarge ? 1 : 2;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_com_threadinspector_NativeBridge_nativePendingUploads(JNIEnv *env, jclass,
+                                                                                         jstring incidents,
+                                                                                         jstring markers) {
+  const auto paths = pendingUploads(toString(env, incidents), toString(env, markers));
+  jobjectArray arr = env->NewObjectArray(static_cast<jsize>(paths.size()), env->FindClass("java/lang/String"), nullptr);
+  for (size_t i = 0; i < paths.size(); ++i) {
+    jstring p = env->NewStringUTF(paths[i].c_str());
+    env->SetObjectArrayElement(arr, static_cast<jsize>(i), p);
+    env->DeleteLocalRef(p);
+  }
+  return arr;
+}
+
+JNIEXPORT void JNICALL Java_com_threadinspector_NativeBridge_nativeMarkUploaded(JNIEnv *env, jclass, jstring markers,
+                                                                               jstring dir) {
+  markUploaded(toString(env, markers), toString(env, dir));
+}
+
+JNIEXPORT void JNICALL Java_com_threadinspector_NativeBridge_nativeReleaseUpload(JNIEnv *env, jclass, jstring dir) {
+  releaseUpload(toString(env, dir));
 }
 
 } // extern "C"

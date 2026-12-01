@@ -22,6 +22,8 @@ import * as TI from 'react-native-thread-inspector';
 import { BenchScreen, parseBenchUrl, type BenchConfig } from './bench';
 
 let capabilities: TI.Capabilities = {};
+let uploadUrl: string | undefined =
+  Platform.OS === 'ios' ? Settings.get('rntiUploadUrl') : undefined;
 const startDemo = () => {
   capabilities = TI.start({
     historyMs: 5_000,
@@ -33,6 +35,8 @@ const startDemo = () => {
     fabric: true,
     remoteSampling: true,
     jsStacks: true,
+    // iOS launch argument -rntiUploadUrl <url>, or ?upload=<url> on a scenario link
+    upload: uploadUrl ? { url: uploadUrl } : undefined,
   });
 };
 
@@ -192,11 +196,16 @@ function HomeScreen() {
   const [status, setStatus] = useState('idle');
 
   useEffect(() => {
-    // Lets scripts drive scenarios: rntiexample://scenario/<id>[?delay=<ms>]
+    // Lets scripts drive scenarios: rntiexample://scenario/<id>[?delay=<ms>][&upload=<url>]
     const delayed: ReturnType<typeof setTimeout>[] = [];
     const run = (url?: string | null) => {
       const id = url?.match(/scenario\/([\w-]+)/)?.[1];
       const delay = Number(url?.match(/[?&]delay=(\d+)/)?.[1] ?? 0);
+      const upload = url?.match(/[?&]upload=([^&]+)/)?.[1];
+      if (upload) {
+        uploadUrl = decodeURIComponent(upload);
+        startDemo();
+      }
       const scenario = scenarios.find((s) => s.id === id);
       if (scenario) delayed.push(setTimeout(() => scenario.run(), delay));
     };

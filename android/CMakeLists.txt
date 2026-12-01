@@ -12,6 +12,7 @@ add_library(rnti SHARED
   ${CORE_DIR}/EventRing.cpp
   ${CORE_DIR}/Export.cpp
   ${CORE_DIR}/IncidentController.cpp
+  ${CORE_DIR}/IncidentUpload.cpp
   ${CORE_DIR}/IncidentWriter.cpp
   ${CORE_DIR}/Inspector.cpp
   ${CORE_DIR}/Recorder.cpp
@@ -30,4 +31,4 @@ include(${REACT_NATIVE_DIR}/ReactAndroid/cmake-utils/folly-flags.cmake)
 target_compile_options(rnti PRIVATE -Wall -O2 -fvisibility=hidden ${folly_FLAGS})
 # 16 KB pages: Android 15+ devices and Google Play require this alignment.
 target_link_options(rnti PRIVATE -Wl,-z,max-page-size=16384)
-target_link_libraries(rnti log ReactAndroid::reactnative ReactAndroid::jsi fbjni::fbjni)
+target_link_libraries(rnti log z ReactAndroid::reactnative ReactAndroid::jsi fbjni::fbjni)
