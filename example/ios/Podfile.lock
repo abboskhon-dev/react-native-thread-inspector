@@ -1864,7 +1864,7 @@ PODS:
     - Yoga
   - SocketRocket (0.7.1):
     - ReactNativeDependencies
-  - ThreadInspector (0.4.0):
+  - ThreadInspector (0.5.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2251,7 +2251,7 @@ SPEC CHECKSUMS:
   ReactNativeDependencies: a5164c3ebbe90d992022b5d9cbabbf770a6d7d05
   RNScreens: f15a5bda1ddeff8575b8ce41d83885b67129f84b
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
-  ThreadInspector: 9fe2f87a3f9f50323a714d1317843556b6abb3e6
+  ThreadInspector: ca1a95a4b344006ad44a0254c1e0ed99cba658a3
   Yoga: d1c536142c5ff8ec8cd856ab2a7c227a1d875c8e
 
 PODFILE CHECKSUM: 69857c81d541074356fe56f953a773567f204bdb

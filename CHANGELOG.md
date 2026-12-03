@@ -5,6 +5,8 @@ release retitles it `## <version> — <date>`.
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-03
+
 ### Added
 
 - **Upload saved incidents to a destination the app chooses** (#59)
