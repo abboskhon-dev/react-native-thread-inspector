@@ -5,6 +5,10 @@ release retitles it `## <version> — <date>`.
 
 ## Unreleased
 
+### Internal
+
+- RESEARCH.md describes how the recorder works and covers uploads (#64).
+
 ## 0.5.0 — 2026-12-03
 
 ### Added
